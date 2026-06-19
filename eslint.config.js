@@ -31,9 +31,10 @@ export default defineConfig(
 		}
 	},
 	{
-		// Override or add rule settings here, such as:
-		// 'svelte/button-has-type': 'error'
-		rules: {}
+		rules: {
+			// App deploys at root — no base path configured, so resolve() wrapping is unnecessary
+			'svelte/no-navigation-without-resolve': 'off'
+		}
 	},
 	{
 		// shadcn-svelte generates these files — don't lint them
