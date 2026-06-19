@@ -37,10 +37,6 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	if (!question || question.pollId !== params.pollId) {
 		return json({ error: 'not_found' }, { status: 404 });
 	}
-	if (question.orderIndex !== poll.activeQuestionIndex) {
-		return json({ error: 'question_not_active' }, { status: 403 });
-	}
-
 	// Single-choice dedup check
 	if (!question.allowMulti) {
 		const existing = await db

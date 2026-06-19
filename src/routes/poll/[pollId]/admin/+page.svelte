@@ -5,6 +5,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import * as Card from '$lib/components/ui/card';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import QrCode from '$lib/components/QrCode.svelte';
 
 	let { data } = $props();
 
@@ -111,10 +112,13 @@
 		</Card.Content>
 	</Card.Root>
 
-	<!-- QR placeholder -->
+	<!-- QR Code -->
 	<Card.Root>
-		<Card.Content class="py-6 text-center text-sm text-muted-foreground">
-			QR code — available in Phase 3
+		<Card.Header><Card.Title>QR Code</Card.Title></Card.Header>
+		<Card.Content class="flex justify-center py-4">
+			{#if voterUrl}
+				<QrCode url={voterUrl} size={180} />
+			{/if}
 		</Card.Content>
 	</Card.Root>
 

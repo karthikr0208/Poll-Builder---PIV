@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 
 	let { data } = $props();
 
@@ -11,8 +11,10 @@
 	let pollStatus = $derived(statusOverride ?? data.poll.status);
 	let alreadyVoted = $state(false);
 	let voterToken = $state('');
+	let activeQuestionIndex = $state(data.poll.activeQuestionIndex);
+	let eventSource: EventSource | null = null;
 
-	const activeQuestion = $derived(data.questions[data.poll.activeQuestionIndex]);
+	let activeQuestion = $derived(data.questions[activeQuestionIndex]);
 
 	onMount(() => {
 		let token = localStorage.getItem('piv_voter_token');
@@ -29,13 +31,46 @@
 				alreadyVoted = true;
 			}
 		}
+
+		// Always connect on mount so question-advanced events are never missed,
+		// even when the voter hasn't voted yet or reloaded the page after voting.
+		startSSE();
 	});
 
-	async function hashToken(token: string): Promise<string> {
-		const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-		return Array.from(new Uint8Array(buf))
-			.map((b) => b.toString(16).padStart(2, '0'))
-			.join('');
+	onDestroy(() => {
+		eventSource?.close();
+	});
+
+	function applyQuestionChange(newIndex: number) {
+		activeQuestionIndex = newIndex;
+		selectedOptions = [];
+		voted = false;
+		const newQ = data.questions[newIndex];
+		if (newQ) {
+			const votedQs: string[] = JSON.parse(localStorage.getItem('piv_voted_questions') ?? '[]');
+			alreadyVoted = votedQs.includes(newQ.id);
+		}
+	}
+
+	function startSSE() {
+		if (eventSource) return;
+		eventSource = new EventSource(`/api/polls/${data.poll.id}/stream`);
+		eventSource.onmessage = (e) => {
+			const msg = JSON.parse(e.data);
+			if (msg.type === 'question-advanced') {
+				applyQuestionChange(msg.activeQuestionIndex);
+			} else if (msg.type === 'connected') {
+				// Sync on connect/reconnect — catches advances missed while disconnected
+				if (msg.activeQuestionIndex !== activeQuestionIndex) {
+					applyQuestionChange(msg.activeQuestionIndex);
+				}
+				if (msg.pollStatus === 'closed') {
+					statusOverride = 'closed';
+				}
+			} else if (msg.type === 'poll-closed') {
+				statusOverride = 'closed';
+			}
+		};
 	}
 
 	function toggleOption(optionId: string) {
@@ -46,6 +81,13 @@
 		} else {
 			selectedOptions = [optionId];
 		}
+	}
+
+	async function hashToken(token: string): Promise<string> {
+		const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+		return Array.from(new Uint8Array(buf))
+			.map((b) => b.toString(16).padStart(2, '0'))
+			.join('');
 	}
 
 	async function handleVote() {
@@ -79,7 +121,13 @@
 				});
 				localStorage.setItem('piv_vote_history', JSON.stringify(history));
 
-				voted = true;
+				const nextIndex = activeQuestionIndex + 1;
+				if (nextIndex < data.questions.length) {
+					applyQuestionChange(nextIndex);
+				} else {
+					voted = true;
+				}
+				startSSE();
 			} else if (res.status === 409) {
 				alreadyVoted = true;
 			} else if (res.status === 403) {
