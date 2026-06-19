@@ -34,5 +34,9 @@ export default defineConfig(
 		// Override or add rule settings here, such as:
 		// 'svelte/button-has-type': 'error'
 		rules: {}
+	},
+	{
+		// shadcn-svelte generates these files — don't lint them
+		ignores: ['src/lib/components/ui/**']
 	}
 );
