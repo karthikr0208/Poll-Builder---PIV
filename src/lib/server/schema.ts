@@ -59,12 +59,16 @@ export const votes = pgTable(
 	(t) => [uniqueIndex('votes_dedup_idx').on(t.voterTokenHash, t.questionId, t.optionId)]
 );
 
-export const comments = pgTable('comments', {
-	id: uuid('id').primaryKey().defaultRandom(),
-	pollId: uuid('poll_id')
-		.notNull()
-		.references(() => polls.id, { onDelete: 'cascade' }),
-	voterTokenHash: text('voter_token_hash').notNull(),
-	body: text('body').notNull(),
-	createdAt: timestamp('created_at', { withTimezone: true }).defaultNow()
-});
+export const comments = pgTable(
+	'comments',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		pollId: uuid('poll_id')
+			.notNull()
+			.references(() => polls.id, { onDelete: 'cascade' }),
+		voterTokenHash: text('voter_token_hash').notNull(),
+		body: text('body').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow()
+	},
+	(t) => [uniqueIndex('comments_voter_poll_idx').on(t.voterTokenHash, t.pollId)]
+);

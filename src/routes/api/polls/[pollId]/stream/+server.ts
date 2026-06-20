@@ -40,7 +40,7 @@ export const GET: RequestHandler = async ({ params, request }) => {
 		}
 	}
 
-	const snapshot = { type: 'connected', activeQuestionIndex: poll.activeQuestionIndex, questionId: activeQuestionId, counts, total };
+	const snapshot = { type: 'connected', activeQuestionIndex: poll.activeQuestionIndex, questionId: activeQuestionId, counts, total, pollStatus: poll.status };
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const stream = new ReadableStream<any>({

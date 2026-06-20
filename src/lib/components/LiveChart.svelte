@@ -18,7 +18,7 @@
 <div class="space-y-4">
 	{#each options as option (option.id)}
 		<div class="space-y-1">
-			<div class="flex items-center justify-between">
+			<div class="flex items-center justify-between text-white">
 				<span class="text-[28px] font-semibold leading-tight">{option.text}</span>
 				<span class="ml-4 text-xl font-mono tabular-nums">{counts[option.id] ?? 0}</span>
 			</div>

@@ -18,6 +18,10 @@ export default defineConfig(({ mode }) => {
 				},
 				adapter: adapter()
 			})
-		]
+		],
+		test: {
+			include: ['src/**/*.test.ts'],
+			exclude: ['tests/**', 'node_modules/**'],
+		},
 	};
 });

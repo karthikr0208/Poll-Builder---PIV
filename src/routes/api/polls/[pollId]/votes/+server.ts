@@ -2,8 +2,9 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { db } from '$lib/server/db';
 import { polls, questions, votes } from '$lib/server/schema';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, countDistinct } from 'drizzle-orm';
 import { broadcast } from '$lib/server/sse';
+import { checkRateLimit, getClientIp } from '$lib/server/rate-limit';
 
 export const POST: RequestHandler = async ({ params, request }) => {
 	const body = await request.json();
@@ -20,6 +21,10 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		return json({ error: 'validation_error', message: 'questionId is required' }, { status: 400 });
 	}
 
+	if (!checkRateLimit(getClientIp(request), 'vote')) {
+		return json({ error: 'rate_limit_exceeded' }, { status: 429, headers: { 'Retry-After': '60' } });
+	}
+
 	// Load poll
 	const [poll] = await db.select().from(polls).where(eq(polls.id, params.pollId));
 	if (!poll) return json({ error: 'not_found' }, { status: 404 });
@@ -29,7 +34,20 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		return json({ error: 'poll_closed' }, { status: 403 });
 	}
 	if (poll.expiresAt && poll.expiresAt < new Date()) {
+		await db.update(polls).set({ status: 'closed' }).where(eq(polls.id, params.pollId));
+		broadcast(params.pollId, { type: 'poll-closed' });
 		return json({ error: 'poll_closed' }, { status: 403 });
+	}
+	if (poll.maxVotes) {
+		const [{ value: distinctVoters }] = await db
+			.select({ value: countDistinct(votes.voterTokenHash) })
+			.from(votes)
+			.where(eq(votes.pollId, params.pollId));
+		if (distinctVoters >= poll.maxVotes) {
+			await db.update(polls).set({ status: 'closed' }).where(eq(polls.id, params.pollId));
+			broadcast(params.pollId, { type: 'poll-closed' });
+			return json({ error: 'poll_closed' }, { status: 403 });
+		}
 	}
 
 	// Load question and verify it is active

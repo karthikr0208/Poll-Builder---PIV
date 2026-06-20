@@ -15,6 +15,12 @@
 	let eventSource: EventSource | null = null;
 
 	let activeQuestion = $derived(data.questions[activeQuestionIndex]);
+	let countdown = $state('');
+	let total = $state(0);
+	let countdownInterval: ReturnType<typeof setInterval> | null = null;
+	let commentBody = $state('');
+	let commentSent = $state(false);
+	let commentError = $state('');
 
 	onMount(() => {
 		let token = localStorage.getItem('piv_voter_token');
@@ -32,6 +38,24 @@
 			}
 		}
 
+		// Start countdown if poll has an expiry
+		if (data.poll.expiresAt) {
+			const expiresAt = new Date(data.poll.expiresAt).getTime();
+			function updateCountdown() {
+				const diff = expiresAt - Date.now();
+				if (diff <= 0) {
+					countdown = '0:00';
+					if (countdownInterval) clearInterval(countdownInterval);
+					return;
+				}
+				const mins = Math.floor(diff / 60000);
+				const secs = Math.floor((diff % 60000) / 1000);
+				countdown = `${mins}:${secs.toString().padStart(2, '0')}`;
+			}
+			updateCountdown();
+			countdownInterval = setInterval(updateCountdown, 1000);
+		}
+
 		// Always connect on mount so question-advanced events are never missed,
 		// even when the voter hasn't voted yet or reloaded the page after voting.
 		startSSE();
@@ -39,6 +63,7 @@
 
 	onDestroy(() => {
 		eventSource?.close();
+		if (countdownInterval) clearInterval(countdownInterval);
 	});
 
 	function applyQuestionChange(newIndex: number) {
@@ -67,6 +92,9 @@
 				if (msg.pollStatus === 'closed') {
 					statusOverride = 'closed';
 				}
+				if (msg.total !== undefined) total = msg.total;
+			} else if (msg.type === 'vote-update') {
+				total = msg.total ?? total;
 			} else if (msg.type === 'poll-closed') {
 				statusOverride = 'closed';
 			}
@@ -88,6 +116,22 @@
 		return Array.from(new Uint8Array(buf))
 			.map((b) => b.toString(16).padStart(2, '0'))
 			.join('');
+	}
+
+	async function submitComment() {
+		commentError = '';
+		const hash = await hashToken(voterToken);
+		const res = await fetch(`/api/polls/${data.poll.id}/comments`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ body: commentBody, voterTokenHash: hash }),
+		});
+		if (res.status === 201) {
+			commentSent = true;
+		} else {
+			const b = await res.json();
+			commentError = b.message ?? 'Could not send comment';
+		}
 	}
 
 	async function handleVote() {
@@ -153,6 +197,13 @@
 	<div class="mx-auto max-w-lg space-y-6">
 		<h1 class="text-2xl font-bold">{data.poll.title}</h1>
 
+		{#if countdown}
+			<p data-testid="countdown" class="text-sm text-muted-foreground">Closes in {countdown}</p>
+		{/if}
+		{#if data.poll.maxVotes}
+			<p data-testid="vote-progress" class="text-sm text-muted-foreground">{total} / {data.poll.maxVotes} votes cast</p>
+		{/if}
+
 		{#if pollStatus === 'closed'}
 			<div class="rounded-lg border border-border bg-muted p-6 text-center space-y-3">
 				<p class="text-lg font-semibold">This poll is closed</p>
@@ -169,6 +220,32 @@
 					View results →
 				</a>
 			</div>
+			{#if data.poll.allowComments && !commentSent}
+				<div class="space-y-2">
+					<textarea
+						bind:value={commentBody}
+						maxlength={280}
+						placeholder="Anything else? (optional, anonymous)"
+						class="w-full rounded-lg border border-border bg-background p-3 text-sm resize-none h-20"
+					></textarea>
+					<div class="flex items-center justify-between">
+						<span class="text-xs text-muted-foreground">{commentBody.length}/280</span>
+						<button
+							type="button"
+							onclick={submitComment}
+							disabled={commentBody.trim().length === 0}
+							class="rounded-lg bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+						>
+							Send
+						</button>
+					</div>
+					{#if commentError}
+						<p class="text-xs text-destructive">{commentError}</p>
+					{/if}
+				</div>
+			{:else if commentSent}
+				<p class="text-sm text-muted-foreground text-center">Comment sent. Thanks!</p>
+			{/if}
 		{:else if alreadyVoted}
 			<div class="rounded-lg border border-border bg-muted p-6 text-center">
 				<p class="text-muted-foreground">
