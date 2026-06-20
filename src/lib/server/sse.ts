@@ -28,3 +28,9 @@ export function broadcast(pollId: string, data: unknown): void {
 export function getClientCount(pollId: string): number {
 	return clients.get(pollId)?.size ?? 0;
 }
+
+export function getTotalClientCount(): number {
+	let total = 0;
+	for (const set of clients.values()) total += set.size;
+	return total;
+}

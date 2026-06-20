@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 
 	let { data } = $props();
 
@@ -11,8 +11,16 @@
 	let pollStatus = $derived(statusOverride ?? data.poll.status);
 	let alreadyVoted = $state(false);
 	let voterToken = $state('');
+	let activeQuestionIndex = $state(data.poll.activeQuestionIndex);
+	let eventSource: EventSource | null = null;
 
-	const activeQuestion = $derived(data.questions[data.poll.activeQuestionIndex]);
+	let activeQuestion = $derived(data.questions[activeQuestionIndex]);
+	let countdown = $state('');
+	let total = $state(0);
+	let countdownInterval: ReturnType<typeof setInterval> | null = null;
+	let commentBody = $state('');
+	let commentSent = $state(false);
+	let commentError = $state('');
 
 	onMount(() => {
 		let token = localStorage.getItem('piv_voter_token');
@@ -29,13 +37,68 @@
 				alreadyVoted = true;
 			}
 		}
+
+		// Start countdown if poll has an expiry
+		if (data.poll.expiresAt) {
+			const expiresAt = new Date(data.poll.expiresAt).getTime();
+			function updateCountdown() {
+				const diff = expiresAt - Date.now();
+				if (diff <= 0) {
+					countdown = '0:00';
+					if (countdownInterval) clearInterval(countdownInterval);
+					return;
+				}
+				const mins = Math.floor(diff / 60000);
+				const secs = Math.floor((diff % 60000) / 1000);
+				countdown = `${mins}:${secs.toString().padStart(2, '0')}`;
+			}
+			updateCountdown();
+			countdownInterval = setInterval(updateCountdown, 1000);
+		}
+
+		// Always connect on mount so question-advanced events are never missed,
+		// even when the voter hasn't voted yet or reloaded the page after voting.
+		startSSE();
 	});
 
-	async function hashToken(token: string): Promise<string> {
-		const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-		return Array.from(new Uint8Array(buf))
-			.map((b) => b.toString(16).padStart(2, '0'))
-			.join('');
+	onDestroy(() => {
+		eventSource?.close();
+		if (countdownInterval) clearInterval(countdownInterval);
+	});
+
+	function applyQuestionChange(newIndex: number) {
+		activeQuestionIndex = newIndex;
+		selectedOptions = [];
+		voted = false;
+		const newQ = data.questions[newIndex];
+		if (newQ) {
+			const votedQs: string[] = JSON.parse(localStorage.getItem('piv_voted_questions') ?? '[]');
+			alreadyVoted = votedQs.includes(newQ.id);
+		}
+	}
+
+	function startSSE() {
+		if (eventSource) return;
+		eventSource = new EventSource(`/api/polls/${data.poll.id}/stream`);
+		eventSource.onmessage = (e) => {
+			const msg = JSON.parse(e.data);
+			if (msg.type === 'question-advanced') {
+				applyQuestionChange(msg.activeQuestionIndex);
+			} else if (msg.type === 'connected') {
+				// Sync on connect/reconnect — catches advances missed while disconnected
+				if (msg.activeQuestionIndex !== activeQuestionIndex) {
+					applyQuestionChange(msg.activeQuestionIndex);
+				}
+				if (msg.pollStatus === 'closed') {
+					statusOverride = 'closed';
+				}
+				if (msg.total !== undefined) total = msg.total;
+			} else if (msg.type === 'vote-update') {
+				total = msg.total ?? total;
+			} else if (msg.type === 'poll-closed') {
+				statusOverride = 'closed';
+			}
+		};
 	}
 
 	function toggleOption(optionId: string) {
@@ -45,6 +108,29 @@
 				: [...selectedOptions, optionId];
 		} else {
 			selectedOptions = [optionId];
+		}
+	}
+
+	async function hashToken(token: string): Promise<string> {
+		const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+		return Array.from(new Uint8Array(buf))
+			.map((b) => b.toString(16).padStart(2, '0'))
+			.join('');
+	}
+
+	async function submitComment() {
+		commentError = '';
+		const hash = await hashToken(voterToken);
+		const res = await fetch(`/api/polls/${data.poll.id}/comments`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ body: commentBody, voterTokenHash: hash }),
+		});
+		if (res.status === 201) {
+			commentSent = true;
+		} else {
+			const b = await res.json();
+			commentError = b.message ?? 'Could not send comment';
 		}
 	}
 
@@ -79,7 +165,13 @@
 				});
 				localStorage.setItem('piv_vote_history', JSON.stringify(history));
 
-				voted = true;
+				const nextIndex = activeQuestionIndex + 1;
+				if (nextIndex < data.questions.length) {
+					applyQuestionChange(nextIndex);
+				} else {
+					voted = true;
+				}
+				startSSE();
 			} else if (res.status === 409) {
 				alreadyVoted = true;
 			} else if (res.status === 403) {
@@ -105,6 +197,13 @@
 	<div class="mx-auto max-w-lg space-y-6">
 		<h1 class="text-2xl font-bold">{data.poll.title}</h1>
 
+		{#if countdown}
+			<p data-testid="countdown" class="text-sm text-muted-foreground">Closes in {countdown}</p>
+		{/if}
+		{#if data.poll.maxVotes}
+			<p data-testid="vote-progress" class="text-sm text-muted-foreground">{total} / {data.poll.maxVotes} votes cast</p>
+		{/if}
+
 		{#if pollStatus === 'closed'}
 			<div class="rounded-lg border border-border bg-muted p-6 text-center space-y-3">
 				<p class="text-lg font-semibold">This poll is closed</p>
@@ -121,6 +220,32 @@
 					View results →
 				</a>
 			</div>
+			{#if data.poll.allowComments && !commentSent}
+				<div class="space-y-2">
+					<textarea
+						bind:value={commentBody}
+						maxlength={280}
+						placeholder="Anything else? (optional, anonymous)"
+						class="w-full rounded-lg border border-border bg-background p-3 text-sm resize-none h-20"
+					></textarea>
+					<div class="flex items-center justify-between">
+						<span class="text-xs text-muted-foreground">{commentBody.length}/280</span>
+						<button
+							type="button"
+							onclick={submitComment}
+							disabled={commentBody.trim().length === 0}
+							class="rounded-lg bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+						>
+							Send
+						</button>
+					</div>
+					{#if commentError}
+						<p class="text-xs text-destructive">{commentError}</p>
+					{/if}
+				</div>
+			{:else if commentSent}
+				<p class="text-sm text-muted-foreground text-center">Comment sent. Thanks!</p>
+			{/if}
 		{:else if alreadyVoted}
 			<div class="rounded-lg border border-border bg-muted p-6 text-center">
 				<p class="text-muted-foreground">

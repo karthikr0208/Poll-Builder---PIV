@@ -55,7 +55,27 @@ npm run check
 
 # Lint
 npm run lint
+
+# E2E tests (Playwright)
+npx playwright test
+
+# Unit tests (Vitest)
+npm run test
 ```
+
+---
+
+## Testing
+
+| Tool | When to use | Command |
+|------|-------------|---------|
+| **Playwright** | Automated E2E — form flows, API responses, SSE events, auth, DB state | `npx playwright test` |
+| **Vitest** | Unit tests for pure functions, auth logic, validation helpers | `npm run test` |
+| **agent-browser skill** | Visual/subjective review only — animation quality, layout, design | (Claude skill) |
+
+**Token rule**: Playwright runs headless in milliseconds. Use it for all functional validation. Reserve the `agent-browser` skill for checks that require a human eye — never for verifying that an API returns the right status code or a form submits correctly.
+
+Test file locations: `tests/*.spec.ts` (Playwright) · `src/lib/**/*.test.ts` (Vitest)
 
 ---
 

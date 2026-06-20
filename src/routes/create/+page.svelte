@@ -69,8 +69,8 @@
 				})
 			});
 			if (res.ok) {
-				const { adminUrl } = await res.json();
-				goto(adminUrl);
+				const { pollId, adminToken } = await res.json();
+				goto(`/poll/${pollId}/admin?token=${adminToken}`);
 			} else {
 				const data = await res.json();
 				errorMsg = data.message ?? 'Failed to create poll';

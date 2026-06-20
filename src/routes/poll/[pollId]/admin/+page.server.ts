@@ -47,6 +47,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 			status: poll.status,
 			activeQuestionIndex: poll.activeQuestionIndex,
 			allowComments: poll.allowComments,
+			expiresAt: poll.expiresAt?.toISOString() ?? null,
+			maxVotes: poll.maxVotes,
 		},
 		questions: questionsWithOptions,
 		adminToken: token!,
